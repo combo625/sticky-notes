@@ -1,0 +1,18 @@
+# 依赖（420MB，npm install 可恢复）
+node_modules/
+
+# 打包产物（release 目录，含 463MB 未压缩 exe）
+release/
+
+# 便签数据（个人隐私！绝不进仓库）
+data/
+
+# 系统文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# 编辑器
+.vscode/
+.idea/
+*.swp

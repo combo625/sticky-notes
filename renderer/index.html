@@ -1,0 +1,1482 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:">
+  <title>便签</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      background: transparent;
+      font-family: "Microsoft YaHei", system-ui, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+      user-select: none;
+    }
+    .app {
+      height: 100%;
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      position: relative;
+      background: rgba(248, 248, 248, 0.98);
+      /* 真实边框：画在元素内部，任何背景下可见（box-shadow 外描边会被窗口视口裁剪） */
+      border: 1px solid rgba(0, 0, 0, 0.20);
+    }
+    .no-drag { -webkit-app-region: no-drag; }
+    .sidebar {
+      width: 230px;
+      background: #fff;
+      border-right: 1px solid #ececec;
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      transition: margin-left 0.25s ease;
+      overflow: hidden;
+    }
+    .sidebar.collapsed { margin-left: -230px; }
+    .sidebar-header {
+      -webkit-app-region: drag;
+      height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      border-bottom: 1px solid #f0f0f0;
+    }
+    .sidebar-title { font-size: 14px; font-weight: 600; color: #333; }
+    .sidebar-btns { display: flex; gap: 4px; }
+    .view-tabs {
+      -webkit-app-region: no-drag;
+      display: flex;
+      gap: 2px;
+      background: #f0f0f0;
+      border-radius: 6px;
+      padding: 2px;
+    }
+    .view-tab {
+      border: none;
+      background: transparent;
+      border-radius: 4px;
+      padding: 3px 10px;
+      font-size: 11px;
+      cursor: pointer;
+      color: #777;
+      font-family: inherit;
+      white-space: nowrap;
+    }
+    .view-tab:hover { color: #333; }
+    .view-tab.active { background: #fff; color: #333; font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .new-note-btn {
+      -webkit-app-region: no-drag;
+      background: #ffd44d;
+      border: none;
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 11px;
+      cursor: pointer;
+      color: #333;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .new-note-btn:hover { background: #ffc933; }
+    .new-note-btn.task { background: #a8ffa8; }
+    .new-note-btn.task:hover { background: #8cf28c; }
+    .sidebar-list { flex: 1; overflow-y: auto; padding: 4px 0; }
+    /* ---------- 日历视图 ---------- */
+    .cal-view { display: none; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+    .cal-view.show { display: flex; }
+    .cal-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+    .cal-nav {
+      -webkit-app-region: no-drag;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px 4px;
+    }
+    .cal-nav-btn {
+      border: 1px solid #e5e5e5;
+      background: #fff;
+      border-radius: 5px;
+      width: 22px; height: 22px;
+      cursor: pointer;
+      color: #666;
+      font-size: 12px;
+      line-height: 1;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .cal-nav-btn:hover { background: #f5f5f5; color: #333; }
+    .cal-title { font-size: 13px; font-weight: 600; color: #333; }
+    .cal-today-btn {
+      border: none; background: transparent; cursor: pointer;
+      font-size: 10px; color: #e6a800; padding: 2px 6px; border-radius: 4px;
+    }
+    .cal-today-btn:hover { background: #fff3c4; }
+    .cal-grid { padding: 2px 10px 6px; }
+    .cal-weekrow { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: 2px; }
+    .cal-week { text-align: center; font-size: 10px; color: #aaa; padding: 2px 0; }
+    .cal-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+    .cal-day {
+      position: relative;
+      text-align: center;
+      font-size: 12px;
+      padding: 5px 0;
+      border-radius: 5px;
+      cursor: pointer;
+      color: #444;
+    }
+    .cal-day:hover { background: #f5f5f5; }
+    .cal-day.other { color: #ddd; cursor: default; }
+    .cal-day.today { font-weight: 700; color: #e6a800; }
+    .cal-day.selected { background: #ffd44d; color: #333; font-weight: 600; }
+    .cal-day.has-dots::after {
+      content: '';
+      position: absolute;
+      bottom: 1px; left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 2px;
+      width: 4px; height: 4px;
+      border-radius: 50%;
+      background: #52c41a;
+    }
+    .cal-day-list { flex: 1; min-height: 0; border-top: 1px solid #f0f0f0; }
+    .cal-day-list-title {
+      font-size: 11px; font-weight: 600; color: #888;
+      padding: 8px 12px 4px;
+    }
+    .cal-note-item { padding: 6px 12px; font-size: 12px; color: #444; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cal-note-item:hover { background: #f5f5f5; }
+    .cal-note-item.active { background: #f0f0f0; border-left-color: #ffd44d; }
+    .cal-empty { text-align: center; color: #bbb; font-size: 11px; padding: 16px 10px; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.15); border-radius: 3px; }
+    .month-group { margin-bottom: 2px; }
+    .month-header {
+      -webkit-app-region: no-drag;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #888;
+      cursor: pointer;
+      letter-spacing: 0.5px;
+    }
+    .month-header:hover { color: #555; }
+    .month-arrow { font-size: 9px; transition: transform 0.2s; color: #aaa; }
+    .month-group.collapsed .month-arrow { transform: rotate(-90deg); }
+    .month-group.collapsed .month-items { display: none; }
+    .month-count { margin-left: auto; font-weight: 400; font-size: 10px; color: #bbb; }
+    .note-item {
+      -webkit-app-region: no-drag;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px 7px 26px;
+      cursor: pointer;
+      font-size: 13px;
+      color: #444;
+      border-left: 3px solid transparent;
+      transition: background 0.15s;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .note-item:hover { background: #f5f5f5; }
+    .note-item.active { background: #f0f0f0; border-left-color: #ffd44d; color: #333; font-weight: 500; }
+    .note-item .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    .note-item .note-del {
+      -webkit-app-region: no-drag;
+      display: none;
+      border: none;
+      background: transparent;
+      color: #ccc;
+      cursor: pointer;
+      font-size: 11px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      margin-right: 2px;
+      line-height: 1.4;
+    }
+    .note-item:hover .note-del { display: block; }
+    .note-item .note-del:hover { color: #d32f2f; background: #fde8e8; }
+    .note-item .mark-task { width: 11px; height: 11px; border: 1.5px solid #c2c2c2; border-radius: 3px; flex-shrink: 0; }
+    .note-item .item-title { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+    .empty { text-align: center; color: #aaa; margin-top: 30px; font-size: 12px; padding: 0 10px; line-height: 1.8; }
+    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #fff; }
+    .main-titlebar {
+      -webkit-app-region: drag;
+      height: 40px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      background: #fff;
+      border-bottom: 1px solid #ececec;
+    }
+    .main-titlebar .title-input {
+      -webkit-app-region: no-drag;
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 14px;
+      font-weight: 600;
+      color: #333;
+      padding: 5px 8px;
+      border-radius: 4px;
+      cursor: text;
+      min-width: 0;
+    }
+    .main-titlebar .title-input:hover { background: #f0f0f0; }
+    .main-titlebar .title-input:focus { background: #fff; box-shadow: 0 0 0 2px #ffd44d88; }
+    .main-titlebar .set-title-btn { display: none; }
+    .titlebar-actions { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 2px; margin-left: auto; }
+    .titlebar-actions button {
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      width: 26px;
+      height: 26px;
+      border-radius: 5px;
+      font-size: 14px;
+      color: #777;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .titlebar-actions button:hover { background: #f0f0f0; color: #333; }
+    .titlebar-actions .del:hover { background: #fde8e8; color: #d32f2f; }
+    .editor {
+      flex: 1;
+      padding: 16px 20px;
+      outline: none;
+      overflow-y: auto;
+      user-select: text;
+      font-size: 14px;
+      line-height: 1.7;
+      color: #333;
+      cursor: text;
+      background: #fff;
+      border: none;
+      resize: none;
+      width: 100%;
+    }
+    .editor:empty::before { content: '在这里输入内容...'; color: #ccc; font-style: italic; }
+    .task-wrap { flex: 1; display: none; flex-direction: column; padding: 10px 16px 6px; background: #fff; min-height: 0; }
+    .task-wrap.show { display: flex; }
+    .task-list { flex: 1; overflow-y: auto; min-height: 0; }
+    .task-empty { text-align: center; color: #bbb; font-size: 12px; margin-top: 24px; }
+    .task-item { display: flex; align-items: flex-start; gap: 8px; padding: 7px 6px 7px 4px; border-radius: 6px; position: relative; }
+    .task-item:hover { background: #fafafa; }
+    .task-check {
+      -webkit-app-region: no-drag;
+      width: 16px; height: 16px; border: 1.5px solid #ccc; border-radius: 4px;
+      margin-top: 2px; cursor: pointer; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 11px; color: transparent; user-select: none; line-height: 1;
+    }
+    .task-check:hover { border-color: #e6b800; }
+    .task-item.done .task-check { background: #ffd44d; border-color: #ffd44d; color: #333; }
+    .task-text { flex: 1; font-size: 14px; line-height: 1.55; color: #333; outline: none; word-break: break-all; cursor: text; user-select: text; min-width: 0; }
+    .task-text.editing {
+      background: #fff;
+      border: 1px solid #ffd44d;
+      border-radius: 4px;
+      padding: 0 4px;
+      box-shadow: 0 0 0 2px rgba(255, 212, 77, 0.25);
+    }
+    .task-edit-btn {
+      display: none;
+      border: none;
+      background: transparent;
+      color: #bbb;
+      cursor: pointer;
+      font-size: 11px;
+      padding: 2px 3px;
+      border-radius: 4px;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .task-item:hover .task-edit-btn { display: block; }
+    .task-edit-btn:hover { color: #e6a800; background: #fff3c4; }
+    .task-item.done .task-text { color: #aaa; text-decoration: line-through; }
+    .task-time { font-size: 10px; color: #c5c5c5; margin-top: 4px; white-space: nowrap; flex-shrink: 0; user-select: none; }
+    .task-item:hover .task-time { visibility: hidden; }
+    .task-arrow { font-size: 9px; color: #bbb; flex-shrink: 0; transition: transform 0.2s; margin-top: 3px; user-select: none; }
+    .task-item.expanded .task-arrow { transform: rotate(90deg); }
+    .task-detail {
+      margin: 4px 0 6px 28px;
+      padding: 8px 10px;
+      border: 1px solid #eee;
+      border-left: 2px solid #ffd44d;
+      border-radius: 6px;
+      background: #fafafa;
+      font-size: 12px;
+      line-height: 1.6;
+      color: #555;
+      outline: none;
+      min-height: 44px;
+      cursor: text;
+      user-select: text;
+      word-break: break-all;
+    }
+    .task-detail:empty::before { content: '点击输入详细要求...'; color: #ccc; }
+    .task-detail:focus { border-color: #ffd44d; background: #fff; }
+    .task-detail-row { display: none; }
+    .task-detail-row.show { display: block; }
+    .task-del { display: none; position: absolute; right: 2px; top: 6px; border: none; background: transparent; color: #bbb; cursor: pointer; font-size: 11px; padding: 2px 4px; border-radius: 4px; }
+    .task-item:hover .task-del { display: block; }
+    .task-del:hover { color: #d32f2f; background: #fde8e8; }
+    .task-carry { margin: 0 4px 10px; }
+    .task-carry-btn {
+      width: 100%;
+      border: 1px dashed #ffd44d;
+      background: #fffbe6;
+      color: #8a6d00;
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      text-align: center;
+      font-family: inherit;
+    }
+    .task-carry-btn:hover { background: #fff3c4; border-color: #e6b800; }
+    .task-add { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 8px 4px 4px; }
+    .task-add-box { width: 16px; height: 16px; border: 1.5px dashed #ccc; border-radius: 4px; flex-shrink: 0; }
+    .task-add input { flex: 1; border: none; outline: none; font-size: 14px; color: #333; background: transparent; padding: 2px 0; }
+    .task-add input::placeholder { color: #ccc; }
+    .main-footer {
+      -webkit-app-region: no-drag;
+      height: 26px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 14px;
+      background: #f8f8f8;
+      border-top: 1px solid #f0f0f0;
+      font-size: 11px;
+      color: #999;
+    }
+    .main-footer .spacer { flex: 1; }
+    .sidebar-toggle {
+      width: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      background: #f8f8f8;
+      border-left: 1px solid #ececec;
+      color: #bbb;
+      font-size: 9px;
+      flex-shrink: 0;
+    }
+    .sidebar-toggle:hover { background: #eee; color: #555; }
+    .ctx-menu {
+      position: fixed;
+      z-index: 200;
+      display: none;
+      background: #fff;
+      border: 1px solid #e5e5e5;
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.16);
+      padding: 4px;
+      min-width: 140px;
+    }
+    .ctx-menu.show { display: block; }
+    .ctx-item { -webkit-app-region: no-drag; padding: 7px 12px; font-size: 12px; color: #444; border-radius: 5px; cursor: pointer; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .ctx-item:hover { background: #f5f5f5; }
+    .ctx-item.danger { color: #d32f2f; }
+    .ctx-item.danger:hover { background: #fde8e8; }
+    /* ---------- 导出报告 ---------- */
+    .export-fab {
+      -webkit-app-region: no-drag;
+      margin: 6px 8px 8px;
+      border: 1px solid #e5e5e5;
+      background: #fff;
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 12px;
+      color: #555;
+      cursor: pointer;
+      flex-shrink: 0;
+      font-family: inherit;
+    }
+    .export-fab:hover { background: #f5f5f5; border-color: #ddd; }
+    .export-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.25);
+      z-index: 300;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    .export-mask.show { display: flex; }
+    .export-dialog {
+      width: 480px;
+      max-height: 80vh;
+      background: #fff;
+      border-radius: 10px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.25);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .export-title { padding: 14px 16px 10px; font-size: 14px; font-weight: 600; color: #333; border-bottom: 1px solid #f0f0f0; }
+    .export-body { padding: 12px 16px; overflow-y: auto; }
+    .export-row { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+    .export-period-btn {
+      border: 1px solid #e0e0e0;
+      background: #fff;
+      border-radius: 5px;
+      padding: 4px 10px;
+      font-size: 11px;
+      cursor: pointer;
+      color: #666;
+      font-family: inherit;
+    }
+    .export-period-btn:hover { border-color: #ccc; }
+    .export-period-btn.active { background: #ffd44d; border-color: #ffd44d; color: #333; font-weight: 600; }
+    .export-custom { display: none; gap: 6px; align-items: center; font-size: 11px; color: #666; }
+    .export-custom.show { display: flex; }
+    .export-custom input[type="date"] { border: 1px solid #e0e0e0; border-radius: 4px; padding: 3px 6px; font-size: 11px; font-family: inherit; }
+    .export-opt { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #666; cursor: pointer; user-select: none; }
+    .export-opt input { cursor: pointer; }
+    .export-preview {
+      border: 1px solid #eee;
+      border-radius: 6px;
+      background: #fafafa;
+      padding: 10px 12px;
+      font-size: 11px;
+      line-height: 1.7;
+      color: #444;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 260px;
+      overflow-y: auto;
+      font-family: Consolas, monospace;
+    }
+    .export-footer { padding: 10px 16px; border-top: 1px solid #f0f0f0; display: flex; gap: 8px; justify-content: flex-end; }
+    .export-btn {
+      border: none;
+      border-radius: 6px;
+      padding: 7px 16px;
+      font-size: 12px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .export-btn.primary { background: #ffd44d; color: #333; font-weight: 600; }
+    .export-btn.primary:hover { background: #ffc933; }
+    .export-btn.ghost { background: #f0f0f0; color: #555; }
+    .export-btn.ghost:hover { background: #e4e4e4; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <span class="sidebar-title">便签</span>
+        <span class="sidebar-btns">
+          <button class="new-note-btn no-drag" id="newNoteBtn">+ 便签</button>
+          <button class="new-note-btn task no-drag" id="newTaskBtn">+ 任务</button>
+        </span>
+      </div>
+      <div class="view-tabs">
+        <button class="view-tab active" id="tabList">📋 列表</button>
+        <button class="view-tab" id="tabCal">📅 日历</button>
+      </div>
+      <div class="sidebar-list" id="noteList"></div>
+      <div class="cal-view" id="calView">
+        <div class="cal-scroll">
+          <div class="cal-nav">
+            <button class="cal-nav-btn" id="calPrev">‹</button>
+            <span class="cal-title" id="calTitle"></span>
+            <button class="cal-nav-btn" id="calNext">›</button>
+          </div>
+          <div class="cal-grid" id="calGrid"></div>
+        </div>
+        <div class="cal-day-list" id="calDayList"></div>
+      </div>
+      <button class="export-fab" id="exportBtn">📊 导出报告</button>
+    </aside>
+    <div class="sidebar-toggle" id="toggleBtn" title="显示/隐藏列表">◀</div>
+    <main class="main">
+      <div class="main-titlebar">
+        <input class="title-input" id="titleInput" placeholder="标题" spellcheck="false">
+        <div class="titlebar-actions">
+          <button id="pinBtn" title="置顶">📌</button>
+          <button id="hideBtn" title="关闭窗口（退回到托盘图标）">✕</button>
+        </div>
+      </div>
+      <div class="editor no-drag" id="editor" contenteditable="true" spellcheck="false"></div>
+      <div class="task-wrap" id="taskWrap">
+        <div class="task-list" id="taskList"></div>
+        <div class="task-add">
+          <span class="task-add-box"></span>
+          <input id="taskAddInput" placeholder="添加任务，回车确认" spellcheck="false">
+        </div>
+      </div>
+      <div class="main-footer">
+        <span id="createdInfo"></span>
+        <span id="updatedInfo"></span>
+      </div>
+    </main>
+    <div class="ctx-menu" id="ctxMenu">
+      <div class="ctx-item" id="ctxPin">📌 置顶到顶部</div>
+      <div class="ctx-item danger" id="ctxDel">🗑 删除便签</div>
+    </div>
+    <div class="export-mask" id="exportMask">
+      <div class="export-dialog">
+        <div class="export-title">📊 导出报告</div>
+        <div class="export-body">
+          <div class="export-row">
+            <button class="export-period-btn active" data-period="week">本周</button>
+            <button class="export-period-btn" data-period="month">本月</button>
+            <button class="export-period-btn" data-period="quarter">本季</button>
+            <button class="export-period-btn" data-period="custom">自定义</button>
+          </div>
+          <div class="export-custom" id="exportCustom">
+            <span>从</span><input type="date" id="exportFrom">
+            <span>到</span><input type="date" id="exportTo">
+          </div>
+          <div class="export-row">
+            <label class="export-opt"><input type="checkbox" id="exportWip" checked> 包含进行中</label>
+            <label class="export-opt"><input type="checkbox" id="exportLegacy" checked> 包含遗留</label>
+            <label class="export-opt"><input type="checkbox" id="exportDetail"> 包含详情</label>
+          </div>
+          <div class="export-preview" id="exportPreview"></div>
+        </div>
+        <div class="export-footer">
+          <button class="export-btn ghost" id="exportCopy">复制到剪贴板</button>
+          <button class="export-btn primary" id="exportSave">保存为文件</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    let allNotes = [];
+    let currentId = null;
+    let saveTimer = null;
+    let expandedMonths = {};
+    let autoExpandedDone = false; // 首次渲染时自动展开当月（或最近有数据的过去月份）
+    let selectNewId = null;
+    let ctxMenuTargetId = null;
+    let sidebarView = 'list'; // 'list' | 'calendar'
+    let calYear = new Date().getFullYear();
+    let calMonth = new Date().getMonth(); // 0-based
+    let calSelectedDate = null; // 'YYYY-MM-DD'
+    let calInitialized = false;
+
+    // 日历首次打开时的默认定位：当月（无数据则最近有数据的过去月份），选中有数据的最新日期
+    function initCalendarDefault() {
+      const now = new Date();
+      // 收集所有有便签的年月
+      const monthsWithData = new Set();
+      allNotes.forEach(n => {
+        const d = new Date(n.createdAt || n.updatedAt);
+        monthsWithData.add(d.getFullYear() * 12 + d.getMonth());
+      });
+      if (monthsWithData.size === 0) return;
+      const nowIdx = now.getFullYear() * 12 + now.getMonth();
+      let target = monthsWithData.has(nowIdx) ? nowIdx : null;
+      if (target === null) {
+        // 找小于当月的、最大的有数据月份
+        const past = [...monthsWithData].filter(m => m < nowIdx);
+        if (past.length > 0) target = Math.max(...past);
+      }
+      if (target === null) return; // 只有未来的数据，保持当月
+      calYear = Math.floor(target / 12);
+      calMonth = target % 12;
+      // 选中该月最新的有数据日期
+      const prefix = calYear + '-' + String(calMonth + 1).padStart(2, '0');
+      const datesWithNotes = allNotes
+        .map(n => ymd(new Date(n.createdAt || n.updatedAt)))
+        .filter(s => s.startsWith(prefix))
+        .sort();
+      if (datesWithNotes.length > 0) calSelectedDate = datesWithNotes[datesWithNotes.length - 1];
+    }
+
+    const editor = document.getElementById('editor');
+    const titleInput = document.getElementById('titleInput');
+    const taskWrap = document.getElementById('taskWrap');
+    const taskList = document.getElementById('taskList');
+    const taskAddInput = document.getElementById('taskAddInput');
+
+    window.api.getNotes();
+    window.api.onNotesUpdated((newId) => {
+      if (newId) selectNewId = newId;
+      window.api.getNotes();
+    });
+
+    // 左侧新建按钮
+    document.getElementById('newNoteBtn').addEventListener('click', () => window.api.createNewNote());
+    document.getElementById('newTaskBtn').addEventListener('click', () => window.api.createNewTask());
+
+    // 侧栏折叠
+    document.getElementById('toggleBtn').addEventListener('click', () => {
+      const sb = document.getElementById('sidebar');
+      sb.classList.toggle('collapsed');
+      document.getElementById('toggleBtn').textContent = sb.classList.contains('collapsed') ? '▶' : '◀';
+    });
+
+    // ---------- 侧栏视图切换：列表 / 日历 ----------
+    const calView = document.getElementById('calView');
+    const tabList = document.getElementById('tabList');
+    const tabCal = document.getElementById('tabCal');
+    function switchView(view) {
+      sidebarView = view;
+      tabList.classList.toggle('active', view === 'list');
+      tabCal.classList.toggle('active', view === 'calendar');
+      document.getElementById('noteList').style.display = view === 'list' ? '' : 'none';
+      calView.classList.toggle('show', view === 'calendar');
+      if (view === 'calendar') {
+        // 首次打开日历：默认定位到有数据的月份（当月优先，否则最近的过去月份），并选中最新有数据的日期
+        if (!calInitialized) {
+          calInitialized = true;
+          initCalendarDefault();
+          renderCalendar();
+          // 自动选中最新的任务便签（无任务便签则普通便签）显示到右侧
+          if (calSelectedDate) {
+            const notes = notesOn(calSelectedDate);
+            if (notes.length > 0) {
+              const tasks = notes.filter(n => n.type === 'task');
+              const pool = tasks.length > 0 ? tasks : notes;
+              const latest = pool.reduce((a, b) =>
+                (new Date(a.createdAt) > new Date(b.createdAt) ? a : b));
+              if (latest.id !== currentId) selectNote(latest.id);
+            }
+          }
+        } else {
+          renderCalendar();
+        }
+      }
+    }
+    tabList.addEventListener('click', () => switchView('list'));
+    tabCal.addEventListener('click', () => switchView('calendar'));
+
+    // 隐藏到托盘（关闭按钮）
+    document.getElementById('hideBtn').addEventListener('click', () => window.api.hideMainWindow());
+
+    // 置顶切换（通过 IPC 真正切换窗口置顶状态）
+    const pinBtn = document.getElementById('pinBtn');
+    function setPinUI(on) {
+      pinBtn.classList.toggle('pinned', on);
+      pinBtn.style.background = on ? '#ffd44d' : '';
+      pinBtn.style.color = on ? '#333' : '#777';
+    }
+    pinBtn.addEventListener('click', () => {
+      const on = !pinBtn.classList.contains('pinned');
+      setPinUI(on);
+      window.api.togglePin(on);
+    });
+    // 窗口默认不置顶，按钮初始为未按下状态
+    setPinUI(false);
+
+    // 加载完成回调
+    window.api.onNotesLoaded((notes) => {
+      // 编辑器有未落盘的内容时先保存，并保留最新内容（主进程数据可能较旧）
+      let pendingId = null, pendingContent = null;
+      if (saveTimer !== null && currentId) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        pendingId = currentId;
+        pendingContent = editor.innerHTML;
+        window.api.saveNote(pendingId, pendingContent);
+      }
+      allNotes = notes.filter(n => n.id !== '__main__');
+      if (pendingId) {
+        const cur = allNotes.find(n => n.id === pendingId);
+        if (cur) {
+          cur.content = pendingContent;
+          cur.updatedAt = new Date().toISOString();
+        }
+      }
+      renderList();
+      // 日历视图打开时同步刷新
+      if (sidebarView === 'calendar') renderCalendar();
+      // 当前便签已被删除则清空编辑器
+      if (currentId && !allNotes.find(n => n.id === currentId)) {
+        currentId = null;
+        clearEditor();
+      }
+      if (!currentId && allNotes.length > 0) {
+        selectNote(newestNote().id);
+      } else if (allNotes.length === 0 && !currentId) {
+        clearEditor();
+      }
+      // 点击“+任务”后自动选中新便签（主进程通过 notes-updated 传回新便签 id）
+      if (selectNewId) {
+        const n = allNotes.find(x => x.id === selectNewId);
+        selectNewId = null;
+        if (n && n.id !== currentId) selectNote(n.id);
+      }
+    });
+
+    function newestNote() {
+      return allNotes.reduce((a, b) =>
+        ((a.updatedAt || a.createdAt) > (b.updatedAt || b.createdAt) ? a : b));
+    }
+
+    function renderList() {
+      const list = document.getElementById('noteList');
+      if (allNotes.length === 0) {
+        list.innerHTML = '<div class="empty">还没有便签，点击新建开始吧</div>';
+        return;
+      }
+      // 置顶便签放最上层
+      const pinned = allNotes.filter(n => n.pinned);
+      const normal = allNotes.filter(n => !n.pinned);
+      // 按月份分组，倒序
+      const groups = {};
+      normal.forEach(note => {
+        const d = new Date(note.createdAt || note.updatedAt || Date.now());
+        const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+        const label = d.getFullYear() + '年' + (d.getMonth() + 1) + '月';
+        if (!groups[key]) groups[key] = { label, notes: [] };
+        groups[key].notes.push(note);
+      });
+      const keys = Object.keys(groups).sort((a, b) => b.localeCompare(a));
+
+      // 首次渲染：自动展开当月；当月无数据则展开最近的过去月份，其余收起
+      if (!autoExpandedDone) {
+        autoExpandedDone = true;
+        const now = new Date();
+        const nowKey = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+        let target = keys.includes(nowKey) ? nowKey : null;
+        if (!target) {
+          // keys 已按月份倒序，找第一个小于当月的
+          target = keys.find(k => k < nowKey) || null;
+        }
+        keys.forEach(k => { expandedMonths[k] = (k === target); });
+      }
+
+      let html = '';
+      if (pinned.length > 0) {
+        html += '<div class="month-group">';
+        html += '<div class="month-header" style="cursor:default;"><span class="month-arrow" style="visibility:hidden;">▼</span><span>📌 置顶</span><span class="month-count">' + pinned.length + '</span></div>';
+        html += '<div class="month-items">';
+        pinned.forEach(note => { html += renderNoteItem(note); });
+        html += '</div></div>';
+      }
+      keys.forEach(key => {
+        const g = groups[key];
+        const isCollapsed = expandedMonths[key] === false;
+        html += '<div class="month-group' + (isCollapsed ? ' collapsed' : '') + '" data-month="' + key + '">';
+        html += '<div class="month-header" data-month="' + key + '"><span class="month-arrow">▼</span><span>' + g.label + '</span><span class="month-count">' + g.notes.length + '</span></div>';
+        html += '<div class="month-items">';
+        g.notes.forEach(note => { html += renderNoteItem(note); });
+        html += '</div></div>';
+      });
+      list.innerHTML = html;
+
+      // 月份折叠
+      list.querySelectorAll('.month-header[data-month]').forEach(h => {
+        h.addEventListener('click', (e) => {
+          const key = h.dataset.month;
+          const grp = list.querySelector('.month-group[data-month="' + key + '"]');
+          grp.classList.toggle('collapsed');
+          // 存储语义与变量名一致：true = 展开，false = 收起（undefined = 从未操作，默认展开）
+          expandedMonths[key] = !grp.classList.contains('collapsed');
+          e.stopPropagation();
+        });
+      });
+      // 选择便签
+      list.querySelectorAll('.note-item').forEach(item => {
+        item.addEventListener('click', (e) => {
+          // 点删除按钮不触发选中
+          if (e.target.closest('.note-del')) return;
+          selectNote(item.dataset.id);
+        });
+        item.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          openCtxMenu(e.clientX, e.clientY, item.dataset.id);
+        });
+      });
+      // 列表悬停删除按钮
+      list.querySelectorAll('.note-del').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const delId = btn.dataset.del;
+          if (currentId === delId) { currentId = null; }
+          flushSave();
+          window.api.deleteNote(delId);
+        });
+      });
+    }
+
+    function renderNoteItem(note) {
+      const title = note.title || defaultTitle(note);
+      const color = note.color || '#ffd44d';
+      const active = note.id === currentId ? ' active' : '';
+      const delBtn = '<button class="note-del" data-del="' + note.id + '" title="删除便签">✕</button>';
+      let icon;
+      if (note.type === 'task') {
+        const total = (note.tasks && note.tasks.length) || 0;
+        const done = (note.tasks || []).filter(t => t.done).length;
+        icon = '<span class="mark-task"></span>';
+        const t = title + ' (' + done + '/' + total + ')';
+        return '<div class="note-item' + active + '" data-id="' + note.id + '">' + icon + '<span class="item-title">' + escapeHtml(t) + '</span>' + delBtn + '</div>';
+      }
+      icon = '<span class="dot" style="background:' + color + ';"></span>';
+      return '<div class="note-item' + active + '" data-id="' + note.id + '">' + icon + '<span class="item-title">' + escapeHtml(title) + '</span>' + delBtn + '</div>';
+    }
+
+    // ---------- 日历视图 ----------
+    const calGrid = document.getElementById('calGrid');
+    const calTitle = document.getElementById('calTitle');
+    const calDayList = document.getElementById('calDayList');
+
+    function ymd(d) {
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    // 某天的便签（按创建日期归属）
+    function notesOn(dateStr) {
+      return allNotes.filter(n => {
+        const d = new Date(n.createdAt || n.updatedAt);
+        return ymd(d) === dateStr;
+      });
+    }
+
+    function renderCalendar() {
+      const today = new Date();
+      const todayStr = ymd(today);
+      calTitle.textContent = calYear + '年' + (calMonth + 1) + '月';
+
+      // 找到本月 1 号，从周一开始铺网格
+      const first = new Date(calYear, calMonth, 1);
+      let startOffset = (first.getDay() + 6) % 7; // Monday=0
+      const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+
+      let html = '<div class="cal-weekrow">';
+      ['一','二','三','四','五','六','日'].forEach(w => { html += '<span class="cal-week">' + w + '</span>'; });
+      html += '</div><div class="cal-row">';
+
+      // 上月残影
+      const prevDays = new Date(calYear, calMonth, 0).getDate();
+      for (let i = startOffset - 1; i >= 0; i--) {
+        html += '<span class="cal-day other">' + (prevDays - i) + '</span>';
+      }
+      // 本月
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateStr = calYear + '-' + String(calMonth + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+        const cls = ['cal-day'];
+        if (dateStr === todayStr) cls.push('today');
+        if (dateStr === calSelectedDate) cls.push('selected');
+        if (notesOn(dateStr).length > 0) cls.push('has-dots');
+        html += '<span class="' + cls.join(' ') + '" data-date="' + dateStr + '">' + d + '</span>';
+      }
+      // 下月残影补齐
+      const used = startOffset + daysInMonth;
+      let nextDay = 1;
+      while (used + nextDay <= 42) {
+        html += '<span class="cal-day other">' + nextDay + '</span>';
+        nextDay++;
+      }
+      html += '</div>';
+      calGrid.innerHTML = html;
+
+      // 点击某天 → 下方列出当天便签，并自动选中显示到右侧
+      // 优先选任务便签（日常场景：当天清单比普通便签更常看）
+      calGrid.querySelectorAll('.cal-day[data-date]').forEach(day => {
+        day.addEventListener('click', () => {
+          calSelectedDate = day.dataset.date;
+          renderCalendar();
+          const notes = notesOn(calSelectedDate);
+          if (notes.length > 0) {
+            const tasks = notes.filter(n => n.type === 'task');
+            const pool = tasks.length > 0 ? tasks : notes;
+            const latest = pool.reduce((a, b) =>
+              (new Date(a.createdAt) > new Date(b.createdAt) ? a : b));
+            if (latest.id !== currentId) selectNote(latest.id);
+          }
+        });
+      });
+      renderCalDayList();
+    }
+
+    function renderCalDayList() {
+      if (!calSelectedDate) {
+        calDayList.innerHTML = '<div class="cal-empty">点击日期查看当天便签</div>';
+        return;
+      }
+      const notes = notesOn(calSelectedDate);
+      let html = '<div class="cal-day-list-title">📅 ' + calSelectedDate + '（' + notes.length + '）</div>';
+      if (notes.length === 0) {
+        html += '<div class="cal-empty">当天没有便签</div>';
+      } else {
+        notes.forEach(n => {
+          const active = n.id === currentId ? ' active' : '';
+          html += '<div class="cal-note-item' + active + '" data-id="' + n.id + '">' + escapeHtml(n.title || '便签') + '</div>';
+        });
+      }
+      calDayList.innerHTML = html;
+      calDayList.querySelectorAll('.cal-note-item').forEach(item => {
+        item.addEventListener('click', () => selectNote(item.dataset.id));
+        item.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          openCtxMenu(e.clientX, e.clientY, item.dataset.id);
+        });
+      });
+    }
+
+    // 日历导航：上/下月、回到今天
+    document.getElementById('calPrev').addEventListener('click', () => {
+      calMonth--;
+      if (calMonth < 0) { calMonth = 11; calYear--; }
+      renderCalendar();
+    });
+    document.getElementById('calNext').addEventListener('click', () => {
+      calMonth++;
+      if (calMonth > 11) { calMonth = 0; calYear++; }
+      renderCalendar();
+    });
+    function openCtxMenu(x, y, id) {
+      ctxMenuTargetId = id;
+      ctxMenu.style.left = x + 'px';
+      ctxMenu.style.top = y + 'px';
+      ctxMenu.classList.add('show');
+    }
+    function closeCtxMenu() { ctxMenu.classList.remove('show'); ctxMenuTargetId = null; }
+    document.getElementById('ctxPin').addEventListener('click', () => {
+      if (ctxMenuTargetId) window.api.toggleNotePin(ctxMenuTargetId);
+      closeCtxMenu();
+    });
+    document.getElementById('ctxDel').addEventListener('click', () => {
+      if (ctxMenuTargetId) {
+        flushSave();
+        window.api.deleteNote(ctxMenuTargetId);
+      }
+      closeCtxMenu();
+    });
+    document.addEventListener('click', (e) => { if (!ctxMenu.contains(e.target)) closeCtxMenu(); });
+    window.addEventListener('blur', closeCtxMenu);
+
+    function selectNote(id) {
+      if (id === currentId) return;
+      // 切换前把当前便签未保存的标题和内容立即保存，防止丢失
+      const pid = titleInput.dataset.noteId;
+      if (pid && pid !== id) saveTitle();
+      flushSave();
+      const note = allNotes.find(n => n.id === id);
+      if (!note) return;
+      currentId = id;
+      document.querySelectorAll('.note-item').forEach(it => {
+        it.classList.toggle('active', it.dataset.id === id);
+      });
+      // 日历视图：同步移动当天便签列表的高亮
+      if (sidebarView === 'calendar') renderCalDayList();
+      populateEditor(note);
+    }
+
+    function defaultTitle(note) {
+      // 任务便签保持日期默认名；普通便签默认名为「新建便签」
+      if (note && note.type === 'task') {
+        const d = new Date(note.createdAt);
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      }
+      return '新建便签';
+    }
+
+    function populateEditor(note) {
+      // 根据便签类型切换视图
+      const isTask = note.type === 'task';
+      editor.style.display = isTask ? 'none' : '';
+      taskWrap.classList.toggle('show', isTask);
+      if (!isTask) {
+        editor.innerHTML = note.content || '';
+      }
+      // 顶栏标题与时间戳对两种便签都要更新
+      // （此前任务便签提前 return 导致标题栏残留上一个便签的名字，
+      //   且 dataset.noteId 过期会在顶栏改标题时写错到别的便签上）
+      titleInput.value = note.title || defaultTitle(note);
+      titleInput.dataset.noteId = note.id;
+      const created = new Date(note.createdAt);
+      const updated = new Date(note.updatedAt || note.createdAt);
+      document.getElementById('createdInfo').textContent = '创建于：' + fmt(created);
+      document.getElementById('updatedInfo').textContent = '更新于：' + fmt(updated);
+      if (isTask) {
+        expandedTaskIdx = -1; // 切换便签时重置任务展开状态
+        renderTasks(note);
+      }
+    }
+
+    function clearEditor() {
+      editor.style.display = '';
+      taskWrap.classList.remove('show');
+      editor.innerHTML = '';
+      titleInput.value = '';
+      titleInput.dataset.noteId = '';
+      document.getElementById('createdInfo').textContent = '';
+      document.getElementById('updatedInfo').textContent = '';
+    }
+
+    function fmt(d) {
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
+        String(d.getDate()).padStart(2, '0') + ' ' +
+        String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+
+    // 判断给定时间是否在今天之前
+    function isBeforeToday(iso) {
+      const d = new Date(iso);
+      const now = new Date();
+      return new Date(d.getFullYear(), d.getMonth(), d.getDate()) <
+             new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    }
+
+    // ---------- 任务便签 ----------
+    let expandedTaskIdx = -1;
+    let expandTimer = null; // 单击展开延迟计时器（区分双击编辑）
+    function renderTasks(note) {
+      clearTimeout(expandTimer);
+      const items = note.tasks || [];
+      let html = '';
+      items.forEach((t, i) => {
+        const doneCls = t.done ? ' done' : '';
+        const expandCls = i === expandedTaskIdx ? ' expanded' : '';
+        const timeHtml = t.done
+          ? '完成于 ' + fmt(new Date(t.completedAt))
+          : '创建于 ' + fmt(new Date(t.createdAt));
+        html += '<div class="task-item' + doneCls + expandCls + '" data-idx="' + i + '">';
+        html += '<div class="task-check" data-idx="' + i + '">' + (t.done ? '✓' : '') + '</div>';
+        html += '<span class="task-arrow">▶</span>';
+        html += '<span class="task-text" data-idx="' + i + '">' + escapeHtml(t.text) + '</span>';
+        html += '<button class="task-edit-btn" data-idx="' + i + '" title="编辑任务">✎</button>';
+        html += '<span class="task-time">' + timeHtml + '</span>';
+        html += '<button class="task-del" data-idx="' + i + '">✕</button>';
+        html += '</div>';
+        // 详情展开区（点击任务行切换）
+        const detailShow = i === expandedTaskIdx ? ' show' : '';
+        html += '<div class="task-detail-row' + detailShow + '" data-idx="' + i + '">';
+        html += '<div class="task-detail" contenteditable="true" spellcheck="false" data-idx="' + i + '">' + (t.detail || '') + '</div>';
+        html += '</div>';
+      });
+      // 之前日期的任务便签：显示「未完成任务转入今日」按钮
+      const unfinishedCount = items.filter(t => !t.done).length;
+      let carryHtml = '';
+      if (isBeforeToday(note.createdAt) && unfinishedCount > 0) {
+        carryHtml = '<div class="task-carry"><button class="task-carry-btn" id="carryBtn">📋 将 ' + unfinishedCount + ' 个未完成任务转入今日清单</button></div>';
+      }
+      taskList.innerHTML = carryHtml + (html || '<div class="task-empty">还没有任务，在下方输入回车添加</div>');
+
+      // 转入今日清单
+      const carryBtn = taskList.querySelector('#carryBtn');
+      if (carryBtn) {
+        carryBtn.addEventListener('click', () => window.api.regenerateTodayTasks(note.id));
+      }
+
+      // 点击任务行切换详情展开/收起（延迟 250ms，双击编辑时不误触发）
+      taskList.querySelectorAll('.task-item').forEach(item => {
+        item.addEventListener('click', (e) => {
+          // 点击勾选框/删除/编辑按钮不触发展开
+          if (e.target.closest('.task-check') || e.target.closest('.task-del') || e.target.closest('.task-edit-btn')) return;
+          // 正在编辑文本时点击文本本身，不触发展开
+          const txt = e.target.closest('.task-text');
+          if (txt && txt.isContentEditable) return;
+          const idx = parseInt(item.dataset.idx, 10);
+          clearTimeout(expandTimer);
+          expandTimer = setTimeout(() => {
+            // 先保存正在编辑的详情
+            flushDetailSave();
+            expandedTaskIdx = (expandedTaskIdx === idx) ? -1 : idx;
+            renderTasks(note);
+            // 展开后自动聚焦详情编辑器，方便直接输入
+            if (expandedTaskIdx >= 0) {
+              const d = taskList.querySelector('.task-detail[data-idx="' + expandedTaskIdx + '"]');
+              if (d) d.focus();
+            }
+          }, 250);
+        });
+      });
+      // 详情内容自动保存（防抖 500ms）
+      taskList.querySelectorAll('.task-detail').forEach(d => {
+        d.addEventListener('input', () => {
+          clearTimeout(detailSaveTimer);
+          detailSaveTimer = setTimeout(() => {
+            const idx = parseInt(d.dataset.idx, 10);
+            const task = (note.tasks || [])[idx];
+            if (task) {
+              task.detail = d.innerHTML;
+              window.api.saveTasks(note.id, note.tasks);
+            }
+          }, 500);
+        });
+        d.addEventListener('blur', () => flushDetailSave());
+      });
+      // ---------- 任务文本编辑模式 ----------
+      // 状态：editingTaskIdx = 正在编辑的任务索引；taskEditSaved = 是否已提交（避免 blur+click 双重提交）
+      let editingTaskIdx = -1;
+      let taskEditSaved = false;
+
+      // 进入编辑模式
+      function enterTaskEditMode(idx, selectAll) {
+        // 取消待执行的单击展开定时器，防止 250ms 后重渲染打断编辑
+        clearTimeout(expandTimer);
+        const span = taskList.querySelector('.task-text[data-idx="' + idx + '"]');
+        if (!span) return;
+        editingTaskIdx = idx;
+        taskEditSaved = false;
+        span.contentEditable = 'true';
+        span.classList.add('editing');
+        span.focus();
+        // 全选文本，输入即替换
+        const range = document.createRange();
+        range.selectNodeContents(span);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+
+      // 提交编辑
+      function commitTaskEdit(idx) {
+        const span = taskList.querySelector('.task-text[data-idx="' + idx + '"]');
+        if (!span) return;
+        const newText = span.textContent.trim();
+        const task = (note.tasks || [])[idx];
+        span.contentEditable = 'false';
+        span.classList.remove('editing');
+        editingTaskIdx = -1;
+        if (!newText) {
+          // 文本被清空 → 还原为原文本（不允许空任务）
+          renderTasks(note);
+          return;
+        }
+        if (task && newText !== task.text) {
+          task.text = newText;
+          window.api.saveTasks(note.id, note.tasks);
+          renderTasks(note);
+          renderList();
+        } else {
+          renderTasks(note);
+        }
+      }
+
+      // ✎ 按钮进入编辑
+      taskList.querySelectorAll('.task-edit-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = parseInt(btn.dataset.idx, 10);
+          enterTaskEditMode(idx, true);
+        });
+      });
+      // 双击任务文本进入编辑
+      taskList.querySelectorAll('.task-text').forEach(span => {
+        span.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          const idx = parseInt(span.dataset.idx, 10);
+          enterTaskEditMode(idx, true);
+        });
+        // 编辑模式下：回车提交、Esc 取消
+        span.addEventListener('keydown', (e) => {
+          if (span.contentEditable !== 'true') return;
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            taskEditSaved = true;
+            commitTaskEdit(parseInt(span.dataset.idx, 10));
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            taskEditSaved = true; // 阻止后续 blur 把已取消的文本提交
+            renderTasks(note); // 重新渲染即还原
+          }
+        });
+        // 失焦提交
+        span.addEventListener('blur', () => {
+          if (span.contentEditable !== 'true') return;
+          if (taskEditSaved) return;
+          taskEditSaved = true;
+          commitTaskEdit(parseInt(span.dataset.idx, 10));
+        });
+      });
+      // ---------- 编辑模式结束 ----------
+
+      // 打勾切换完成状态
+      taskList.querySelectorAll('.task-check').forEach(c => {
+        c.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = parseInt(c.dataset.idx, 10);
+          const task = (note.tasks || [])[idx];
+          if (!task) return;
+          task.done = !task.done;
+          task.completedAt = task.done ? new Date().toISOString() : null;
+          window.api.saveTasks(note.id, note.tasks);
+          renderTasks(note);
+          renderList();
+        });
+      });
+      // 删除任务
+      taskList.querySelectorAll('.task-del').forEach(d => {
+        d.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const idx = parseInt(d.dataset.idx, 10);
+          (note.tasks || []).splice(idx, 1);
+          if (expandedTaskIdx === idx) expandedTaskIdx = -1;
+          else if (expandedTaskIdx > idx) expandedTaskIdx--;
+          window.api.saveTasks(note.id, note.tasks);
+          renderTasks(note);
+          renderList();
+        });
+      });
+    }
+
+    // 详情防抖保存
+    let detailSaveTimer = null;
+    function flushDetailSave() {
+      if (detailSaveTimer !== null) {
+        clearTimeout(detailSaveTimer);
+        detailSaveTimer = null;
+        // 立即执行待保存内容
+        const d = taskList.querySelector('.task-detail[data-idx="' + expandedTaskIdx + '"]');
+        if (d && currentId) {
+          const note = allNotes.find(n => n.id === currentId);
+          const task = note && (note.tasks || [])[expandedTaskIdx];
+          if (task) {
+            task.detail = d.innerHTML;
+            window.api.saveTasks(note.id, note.tasks);
+          }
+        }
+      }
+    }
+
+    // 添加任务（回车）
+    taskAddInput.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const note = allNotes.find(n => n.id === currentId);
+      if (!note || note.type !== 'task') return;
+      const text = taskAddInput.value.trim();
+      if (!text) return;
+      note.tasks = note.tasks || [];
+      note.tasks.push({ text: text, done: false, createdAt: new Date().toISOString(), completedAt: null });
+      window.api.saveTasks(currentId, note.tasks);
+      taskAddInput.value = '';
+      renderTasks(note);
+      renderList();
+    });
+
+    // 自动保存内容
+    function flushSave() {
+      if (saveTimer !== null) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        if (currentId) doSave();
+      }
+    }
+    function doSave() {
+      window.api.saveNote(currentId, editor.innerHTML);
+      // 同步更新本地缓存，避免切换便签时回填旧内容
+      const note = allNotes.find(n => n.id === currentId);
+      if (note) {
+        note.content = editor.innerHTML;
+        note.updatedAt = new Date().toISOString();
+      }
+      document.getElementById('updatedInfo').textContent = '更新于：' + fmt(new Date());
+    }
+    editor.addEventListener('input', () => {
+      if (!currentId) return;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => { saveTimer = null; doSave(); }, 500);
+    });
+
+    // 窗口即将关闭时，同步刷盘未保存的内容和标题，防止丢失
+    window.addEventListener('beforeunload', () => {
+      if (!currentId) return;
+      window.api.flushSync(currentId, editor.innerHTML, titleInput.value.trim());
+    });
+
+    // 标题修改
+    function saveTitle() {
+      const id = titleInput.dataset.noteId;
+      if (!id) return;
+      const note = allNotes.find(n => n.id === id);
+      if (!note) return;
+      const title = titleInput.value.trim() || defaultTitle(note);
+      titleInput.value = title;
+      window.api.saveNoteTitle(id, title);
+      note.title = title;
+      renderList();
+      // 日历视图打开时同步刷新当天便签列表
+      if (sidebarView === 'calendar') renderCalDayList();
+    }
+
+    titleInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); saveTitle(); titleInput.blur(); }
+    });
+    titleInput.addEventListener('blur', saveTitle);
+
+    // ---------- 导出报告 ----------
+    const exportMask = document.getElementById('exportMask');
+    const exportPreview = document.getElementById('exportPreview');
+    const exportCustomRow = document.getElementById('exportCustom');
+    let exportPeriod = 'week';
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    function getExportRange() {
+      const now = new Date();
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1); // 明天零点（排他上界）
+      if (exportPeriod === 'week') {
+        const dow = (now.getDay() + 6) % 7; // 周一=0
+        start.setDate(start.getDate() - dow);
+      } else if (exportPeriod === 'month') {
+        start.setDate(1);
+      } else if (exportPeriod === 'quarter') {
+        const q = Math.floor(now.getMonth() / 3) * 3; // 0/3/6/9
+        start.setMonth(q, 1);
+      } else {
+        // 自定义
+        const from = document.getElementById('exportFrom').value;
+        const to = document.getElementById('exportTo').value;
+        if (from) start.setTime(new Date(from + 'T00:00:00').getTime());
+        if (to) end.setTime(new Date(to + 'T00:00:00').getTime() + 86400000);
+        return { start, end };
+      }
+      return { start, end };
+    }
+
+    function htmlToText(html) {
+      const div = document.createElement('div');
+      div.innerHTML = html || '';
+      // 块级元素间补换行
+      div.querySelectorAll('div, p, br').forEach(el => {
+        if (el.tagName === 'BR') el.replaceWith('\n');
+        else el.insertAdjacentText('afterend', '\n');
+      });
+      return div.textContent.replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    function buildExportText() {
+      const { start, end } = getExportRange();
+      const rangeLabel = fmtDate(start) + ' ~ ' + fmtDate(new Date(end.getTime() - 1));
+      const fmtD = d => String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+      const done = [], wip = [], legacy = [];
+      allNotes.forEach(n => {
+        if (n.type !== 'task' || !Array.isArray(n.tasks)) return;
+        n.tasks.forEach(t => {
+          if (t.done && t.completedAt) {
+            const c = new Date(t.completedAt);
+            if (c >= start && c < end) done.push({ t, d: c });
+          } else if (t.createdAt) {
+            const c = new Date(t.createdAt);
+            if (c >= start && c < end) wip.push({ t, d: c });
+            else if (c < start) legacy.push({ t, d: c });
+          }
+        });
+      });
+      const withDetail = document.getElementById('exportDetail').checked;
+      const includeWip = document.getElementById('exportWip').checked;
+      const includeLegacy = document.getElementById('exportLegacy').checked;
+      const sortByTime = (a, b) => a.d - b.d;
+
+      let out = '';
+      out += '工作日志（' + rangeLabel + '）\n';
+      out += '完成 ' + done.length + ' 项';
+      if (includeWip) out += '，进行中 ' + wip.length + ' 项';
+      if (includeLegacy) out += '，遗留 ' + legacy.length + ' 项';
+      out += '\n\n';
+
+      if (done.length > 0) {
+        out += '【本期完成】\n';
+        done.sort(sortByTime).forEach(({ t, d }) => {
+          out += '[' + fmtD(d) + '] ' + t.text + '\n';
+          if (withDetail && t.detail) {
+            const det = htmlToText(t.detail);
+            if (det) out += '    详情：' + det.replace(/\n/g, '\n    ') + '\n';
+          }
+        });
+        out += '\n';
+      }
+      if (includeWip && wip.length > 0) {
+        out += '【进行中】\n';
+        wip.sort(sortByTime).forEach(({ t, d }) => {
+          out += '[始于 ' + fmtD(d) + '] ' + t.text + '\n';
+          if (withDetail && t.detail) {
+            const det = htmlToText(t.detail);
+            if (det) out += '    详情：' + det.replace(/\n/g, '\n    ') + '\n';
+          }
+        });
+        out += '\n';
+      }
+      if (includeLegacy && legacy.length > 0) {
+        out += '【遗留】\n';
+        legacy.sort(sortByTime).forEach(({ t, d }) => {
+          out += '[始于 ' + fmtD(d) + '] ' + t.text + '\n';
+        });
+        out += '\n';
+      }
+      if (done.length === 0 && (!includeWip || wip.length === 0) && (!includeLegacy || legacy.length === 0)) {
+        out += '（该周期内没有记录）\n';
+      }
+      return out.trim() + '\n';
+    }
+
+    function fmtDate(d) {
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    function refreshExportPreview() {
+      exportPreview.textContent = buildExportText();
+    }
+
+    // 打开/关闭弹窗
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      // 默认填充自定义日期为本周
+      const { start, end } = getExportRange();
+      document.getElementById('exportFrom').value = fmtDate(start);
+      document.getElementById('exportTo').value = fmtDate(new Date(end.getTime() - 1));
+      exportMask.classList.add('show');
+      refreshExportPreview();
+    });
+    exportMask.addEventListener('click', (e) => {
+      if (e.target === exportMask) exportMask.classList.remove('show');
+    });
+
+    // 周期切换
+    document.querySelectorAll('.export-period-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.export-period-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        exportPeriod = btn.dataset.period;
+        exportCustomRow.classList.toggle('show', exportPeriod === 'custom');
+        if (exportPeriod === 'custom') {
+          // 打开自定义时，默认填本周范围
+          const { start, end } = getExportRange();
+          document.getElementById('exportFrom').value = fmtDate(start);
+          document.getElementById('exportTo').value = fmtDate(new Date(end.getTime() - 1));
+        }
+        refreshExportPreview();
+      });
+    });
+    ['exportFrom', 'exportTo'].forEach(id => {
+      document.getElementById(id).addEventListener('change', refreshExportPreview);
+    });
+    ['exportWip', 'exportLegacy', 'exportDetail'].forEach(id => {
+      document.getElementById(id).addEventListener('change', refreshExportPreview);
+    });
+
+    // 复制 / 保存
+    document.getElementById('exportCopy').addEventListener('click', () => {
+      window.api.copyText(buildExportText());
+      const btn = document.getElementById('exportCopy');
+      const orig = btn.textContent;
+      btn.textContent = '✓ 已复制';
+      setTimeout(() => { btn.textContent = orig; }, 1200);
+    });
+    document.getElementById('exportSave').addEventListener('click', () => {
+      const { start, end } = getExportRange();
+      window.api.saveReport(fmtDate(start) + '_' + fmtDate(new Date(end.getTime() - 1)), buildExportText());
+    });
+  </script>
+</body>
+</html>

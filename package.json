@@ -1,0 +1,15 @@
+{
+  "name": "sticky-notes",
+  "version": "1.0.0",
+  "description": "A beautiful sticky notes app for Windows desktop",
+  "main": "main.js",
+  "author": "combo",
+  "license": "MIT",
+  "allowScripts": {
+    "electron": true
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}
