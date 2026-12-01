@@ -49,8 +49,14 @@ sticky-notes/
 
 ## 💾 数据存储
 
-便签数据自动保存在：
-`%APPDATA%\sticky-notes\notes\notes.json`
+便携式设计，数据跟随程序：
+
+| 环境 | 位置 |
+|------|------|
+| 开发模式 | `<项目目录>/data/notes.json` |
+| 打包后 | `<exe 所在目录>/data/notes.json` |
+
+每次写盘自动备份上一版（`notes.json.bak`），损坏可回滚。
 
 ## 🗓️ 路线图
 
